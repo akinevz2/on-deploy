@@ -8,7 +8,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { dotsMakeVars, dotsRoot } from "./adapters";
-import { manifestPath } from "./dots";
+import { manifestPath, readWmPackages } from "./dots";
 
 /** the dots root — resolved per call from doftiles.conf (the DOTS
  * record), defaulting to $HOME/dots. */
@@ -16,9 +16,23 @@ export const DOTS = dotsRoot();
 
 export const STOW_STATE = join(process.env.HOME!, ".local/share/doftiles/stowed");
 
-/** stow packages = top-level dirs with .config or .local content */
+/** stow packages = the manifest PLUS top-level dirs with .config or
+ * .local content. The manifest (stow.depends) is the volition record —
+ * AGENTS: "make install and the stow verbs deploy exactly this set" —
+ * so every EXISTING dir named there is a stow package, INCLUDING the
+ * system-* shape the discovery walk below deliberately skips (the
+ * 2026-11 system-theme theme package: .themes only, no .config/.local,
+ * and reserved-prefixed anyway). The skip itself stays: implicit
+ * discovery must never pick up a system-* dir nobody asked for. */
 export function stowPackages(): string[] {
     const out: string[] = [];
+    try {
+        out.push(
+            ...readWmPackages().filter((p) => existsSync(join(DOTS, p)) && p !== "defaults"),
+        );
+    } catch {
+        // no manifest — shape discovery only
+    }
     for (const e of readdirSync(DOTS, { withFileTypes: true })) {
         if (!e.isDirectory() || e.name.startsWith(".") || e.name === "defaults") continue;
         if (e.name.startsWith("system-")) continue;
@@ -26,7 +40,7 @@ export function stowPackages(): string[] {
             out.push(e.name);
         }
     }
-    return out.sort();
+    return [...new Set(out)].sort();
 }
 
 /**
