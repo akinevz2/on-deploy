@@ -127,13 +127,24 @@ export default defineCommand({
             }
             display = addr;
         } else {
-            const r = detectDisplay();
-            if (!r.ok) {
-                // [FLUSH-CLASS: exit] failure report — exit code carries severity
-                say(`detect-server: no reachable X display — probed:${r.probed.join(" ") || " (none)"}`);
-                process.exit(1);
+            // 1. Priority Check: Detect WSLg/Xwayland and prioritize :1
+            // (assigns the OUTER display — an inner redeclaration here once
+            // shadowed it and the command printed "undefined"). WSL is
+            // detected by the WSLg mount, NOT WSL_DISTRO_NAME: the systemd
+            // user manager environment does not carry that variable, so
+            // under check-x-server.service the probe would fall to :0.
+            if (existsSync("/mnt/wslg") && probeAddress(':1')) {
+                display = ':1';
+            } else {
+                // 2. Fallback: Use original detection logic
+                const r = detectDisplay();
+                if (!r.ok) {
+                    // [FLUSH-CLASS: exit] failure report — exit code carries severity
+                    say(`detect-server: no reachable X display — probed:${r.probed.join(" ") || " (none)"}`);
+                    process.exit(1);
+                }
+                display = r.display;
             }
-            display = r.display;
         }
 
         // persist AFTER the display is known; both are best-effort but the
