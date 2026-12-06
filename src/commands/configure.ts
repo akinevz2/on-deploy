@@ -22,7 +22,7 @@ import {
 } from "node:fs";
 import { checkDotsEnv, DOTS_DIR, manifestPath, readRequires, readWmPackages } from "../lib/dots";
 import { readLine, say } from "../lib/lines";
-import { dotsMakeVars } from "../lib/adapters";
+import { confGet, confSet, dotsMakeVars } from "../lib/adapters";
 import { runApply } from "../lib/configureCore";
 import { flush } from "../lib/out";
 import { commitUserBranch, reportUserBranch } from "../lib/userBranch";
@@ -105,6 +105,21 @@ function writeManifest(m: Manifest): void {
 // are preserved; only the session line is rewritten in place.
 
 const SESSIONS = ["greetd", "wsl-systemd", "xinit", "nested"];
+
+// --- the display DPI (the X_DPI record of doftiles.conf) -------------------
+// The herbstluftwm autostart merges Xft.dpi from this record at session
+// start: X11 apps that scale from the monitor's reported size (alacritty)
+// need it pinned wherever the X server reports a bogus physical size
+// (WSLg: 169mm x 127mm for 2560x1440, ~384 DPI). Unset = the autostart's
+// own default (96).
+const X_DPI_KEY = "X_DPI";
+const X_DPI_DEFAULT = "96";
+/** null when valid, else the reason */
+function validDpi(v: string): string | null {
+    if (!/^[0-9]{2,4}$/.test(v)) return "a whole number";
+    const n = Number(v);
+    return n >= 48 && n <= 960 ? null : "between 48 and 960";
+}
 
 /** the session model from wm.depends line 2 ("" = absent) */
 function readSession(): string {
@@ -311,6 +326,7 @@ async function tuiEdit(m: Manifest): Promise<EditResult> {
             { label: `stow packages:     ${stows.packages.join(" ") || "(none)"}`, value: "stows" },
             { label: `submodules:        ${subs.entries.map((e) => e.pkg).join(" ") || "(none)"}`, value: "subs" },
             { label: `git credentials:   ${cred.name || "(unset)"} <${cred.email || "none"}>`, value: "credentials" },
+            { label: `display DPI:       ${confGet(X_DPI_KEY) || `${X_DPI_DEFAULT} (default)`}`, value: "xdpi" },
             { label: "save + apply", value: "save" },
             { label: "quit without saving", value: "quit" },
         ]);
@@ -432,6 +448,15 @@ async function tuiEdit(m: Manifest): Promise<EditResult> {
             cred.dirty = true;
             continue;
         }
+        if (a === "xdpi") {
+            const d = await tuiText(`display DPI [${confGet(X_DPI_KEY) || X_DPI_DEFAULT}]`, {
+                validate: (v) => validDpi(v.trim()) ?? undefined,
+            });
+            if (d === null) continue;
+            confSet(X_DPI_KEY, d.trim());
+            console.log(`configure: ${X_DPI_KEY}=${d.trim()} recorded — applied at the next session start`);
+            continue;
+        }
     }
     writeSession(session);
     if (cred.dirty) {
@@ -476,6 +501,9 @@ export default defineCommand({
         email: option(z.string().optional(), {
             description: "git user email (stored in dots/shell/.my-credentials)",
         }),
+        dpi: option(z.string().optional(), {
+            description: `display DPI for the session (Xft.dpi; stored as ${X_DPI_KEY} in doftiles.conf)`,
+        }),
         show: option(z.boolean().optional(), { argumentKind: "flag" as const,
             description: "print the current configuration",
         }),
@@ -501,6 +529,7 @@ export default defineCommand({
             console.log(`stows:     ${stowsNow.packages.join(" ") || "(none)"}`);
             console.log(`submodules:${subsNow.entries.map((e) => " [" + [e.pkg, ...e.paths].join(" ") + "]").join("") || " (none)"}`);
             console.log(`git:       ${cred.name || "(unset)"} <${cred.email}>`);
+            console.log(`display DPI:${confGet(X_DPI_KEY) ? " " + confGet(X_DPI_KEY) : ` ${X_DPI_DEFAULT} (default)`}`);
             return;
         }
 
@@ -527,6 +556,15 @@ export default defineCommand({
                 process.exit(2);
             }
             writeSession(flags.session);
+        }
+        if (flags.dpi) {
+            const err = validDpi(flags.dpi.trim());
+            if (err) {
+                say(`configure: invalid dpi '${flags.dpi}' (${err})`);
+                process.exit(2);
+            }
+            confSet(X_DPI_KEY, flags.dpi.trim());
+            console.log(`configure: ${X_DPI_KEY}=${flags.dpi.trim()} recorded — applied at the next session start`);
         }
         // stow.depends + system.depends flag edits — applied
         // directly (they stand alone; apply/stow flows re-read them)
@@ -581,7 +619,7 @@ export default defineCommand({
         }
 
         const modelDirty = flags.session;
-        if (!flags.target && !flags.add && !flags.remove && !modelDirty && !credNotes &&
+        if (!flags.target && !flags.add && !flags.remove && !modelDirty && !flags.dpi && !credNotes &&
             !flags["add-stows"] && !flags["remove-stows"] && !flags["add-subs"] && !flags["remove-subs"]) {
             // TTY-ONLY menu: bunli 0.9.x prompts hard-fail without an
             // interactive terminal (the old readLine menu tolerated
