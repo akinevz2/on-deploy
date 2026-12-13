@@ -9,6 +9,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, unlinkSync
 import { dirname, join } from "node:path";
 import { dotsMakeVars, dotsRoot } from "./adapters";
 import { manifestPath, readWmPackages } from "./dots";
+import { readServiceOrder, retireUnits, unitify } from "./services";
 
 /** the dots root — resolved per call from doftiles.conf (the DOTS
  * record), defaulting to $HOME/dots. */
@@ -158,6 +159,19 @@ export function unstowPkg(pkg: string): PkgResult {
         cwd: DOTS, stdout: "pipe", stderr: "pipe",
     });
     const lines = [`${p.stdout ?? ""}`.trim(), `${p.stderr ?? ""}`.trim()].filter(Boolean);
+    if ((p.exitCode ?? 1) === 0) {
+        // an unstowed package takes its services with it: the unit file
+        // is gone from the unit paths, but the loaded unit would keep
+        // running (Restart=on-failure) — stop it and drop its .wants
+        // links. A unit services.depends lists belongs to the session
+        // and is never touched here.
+        const session = new Set(unitify(readServiceOrder()));
+        const mine = pkgUnits(pkg).filter((u) => !session.has(u));
+        if (mine.length > 0) {
+            const stopped = retireUnits(mine);
+            lines.push(`${mine.join(" ")} ${stopped === 0 ? "stopped" : "STOP FAILED"}`);
+        }
+    }
     if ((p.exitCode ?? 1) === 0 && existsSync(STOW_STATE)) {
         try {
             const cur = readFileSync(STOW_STATE, "utf8").split("\n").filter((l) => l && l !== pkg);

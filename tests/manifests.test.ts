@@ -63,3 +63,29 @@ describe("overrides", () => {
         expect(parseOverride("# notify-send @libnotify-bin")).toBeNull();
     });
 });
+
+// the services half lives in services.ts; parsed here with the other
+// pure manifest helpers
+import { orphanUnits } from "../src/lib/services";
+
+describe("orphanUnits", () => {
+    const listing = [
+        "herbst.service       loaded active   running herbst",
+        "novnc.service        not-found active running websockify",
+        "xrdp.service         not-found failed  failed  xrdp",
+        "dunst.service        loaded active   running dunst",
+        "UNIT                 LOAD     ACTIVE SUB    DESCRIPTION",
+    ];
+
+    test("only the units whose file is gone are orphans", () => {
+        expect(orphanUnits(listing, new Set())).toEqual(["novnc.service", "xrdp.service"]);
+    });
+
+    test("a session unit is never an orphan, whatever its load state", () => {
+        expect(orphanUnits(listing, new Set(["xrdp.service"]))).toEqual(["novnc.service"]);
+    });
+
+    test("an empty listing retires nothing", () => {
+        expect(orphanUnits([""], new Set())).toEqual([]);
+    });
+});
