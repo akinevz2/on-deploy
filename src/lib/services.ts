@@ -73,6 +73,8 @@ export function retireUnits(units: string[]): number {
             `[ -e "$d/${unit}" ] && rm -f "$d/${unit}"; done; exit 0`,
         );
         failed += Math.min(shOut(`systemctl --user stop --no-block ${unit} 2>/dev/null`).code, 1);
+        // the status of a unit with no file is stale by definition
+        shOut(`systemctl --user reset-failed ${unit} 2>/dev/null`);
     }
     shOut("systemctl --user daemon-reload 2>/dev/null");
     return failed;
