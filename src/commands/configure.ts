@@ -26,6 +26,7 @@ import { confGet, confSet, dotsMakeVars } from "../lib/adapters";
 import { runApply } from "../lib/configureCore";
 import { flush } from "../lib/out";
 import { commitUserBranch, reportUserBranch } from "../lib/userBranch";
+import { isContentLine, replaceContentLines } from "../lib/manifests";
 import { walk } from "./install";
 import {
     packagesWithMakefiles, printResults, pkgMakefile, runMakeSpun, stowPackages, stowPkg,
@@ -87,15 +88,14 @@ function readManifest(): Manifest {
 }
 
 function writeManifest(m: Manifest): void {
-    // the manifest layout is POSITIONAL (the session line has no key):
-    // [comments...] binaries session(target) — rewriting must keep the
-    // middle line (writeSession reads it positionally too), else the
-    // saved manifest silently loses the deployment model
-    if (m.session || readSession()) writeSession(m.session);
-    writeFileSync(
-        join(DOTS_DIR, "wm.depends"),
-        [...m.comments, m.binaries.join(" "), m.session, m.target].join("\n") + "\n",
-    );
+    // POSITIONAL layout: [binaries] [session?] [target]. The edit
+    // replaces the content lines IN PLACE (lib/manifests.ts): every
+    // comment, blank line and the operator's ordering survive — the
+    // file used to be rebuilt from this model, which dropped every
+    // comment below the binaries line (the sandbox note in wm.depends)
+    const next = [m.binaries.join(" "), ...(m.session ? [m.session] : []), m.target];
+    writeFileSync(join(DOTS_DIR, "wm.depends"),
+        replaceContentLines(readFileSync(manifestPath("wm"), "utf8"), isContentLine, next));
 }
 
 // --- the deployment model (the `session =` line of wm.depends) ------------
@@ -151,6 +151,15 @@ function writeSession(session: string): void {
 
 interface StowsFile { comments: string[]; packages: string[] }
 
+/** write a manifest only when the edit changed it; true = written.
+ * An unchanged confirm leaves the file byte-for-byte alone (mtime
+ * included) — no phantom dirtiness, nothing to commit. */
+function writeManifestText(name: string, text: string, next: string): boolean {
+    if (text === next) return false;
+    writeFileSync(join(DOTS_DIR, `${name}.depends`), next);
+    return true;
+}
+
 function readStows(): StowsFile {
     const all = readFileSync(manifestPath("stow"), "utf8").split("\n");
     const firstContent = all.findIndex((l) => l.trim() && !l.trim().startsWith("#"));
@@ -162,14 +171,17 @@ function readStows(): StowsFile {
     return { comments, packages };
 }
 
-function writeStows(s: StowsFile): void {
-    writeFileSync(
-        join(DOTS_DIR, "stow.depends"),
-        [...s.comments, ...s.packages].join("\n") + "\n",
-    );
+function writeStows(s: StowsFile): boolean {
+    // IN PLACE: the operator's order and every comment/blank line
+    // survive. An unchanged package set keeps the original lines as
+    // written (several names on one line stay one line).
+    const text = readFileSync(manifestPath("stow"), "utf8");
+    const raw = text.split("\n").filter(isContentLine);
+    const same = raw.flatMap((l) => l.trim().split(/\s+/).filter(Boolean)).join(" ") === s.packages.join(" ");
+    return writeManifestText("stow", text, replaceContentLines(text, isContentLine, same ? raw : s.packages));
 }
 
-interface SubsFile { comments: string[]; entries: { pkg: string; paths: string[] }[] }
+interface SubsFile { comments: string[]; entries: { pkg: string; paths: string[]; raw?: string }[] }
 
 function readSubs(): SubsFile {
     const all = readFileSync(manifestPath("system"), "utf8").split("\n");
@@ -180,19 +192,18 @@ function readSubs(): SubsFile {
         const l = line.trim();
         if (!l || l.startsWith("#")) continue;
         const fields = l.split(/\s+/).filter(Boolean);
-        if (fields.length >= 2) entries.push({ pkg: fields[0], paths: fields.slice(1) });
+        if (fields.length >= 2) entries.push({ pkg: fields[0], paths: fields.slice(1), raw: line });
     }
     return { comments, entries };
 }
 
-function writeSubs(s: SubsFile): void {
-    writeFileSync(
-        join(DOTS_DIR, "system.depends"),
-        [
-            ...s.comments,
-            ...s.entries.map((e) => [e.pkg, ...e.paths].join(" ")),
-        ].join("\n") + "\n",
-    );
+function writeSubs(s: SubsFile): boolean {
+    // IN PLACE (see writeStows): an untouched entry keeps its line as
+    // written; the override comments (#<binary> @<package>) are
+    // comments to this writer and are never touched
+    const text = readFileSync(manifestPath("system"), "utf8");
+    const next = s.entries.map((e) => e.raw ?? [e.pkg, ...e.paths].join(" "));
+    return writeManifestText("system", text, replaceContentLines(text, isContentLine, next));
 }
 
 // --- git credentials (dots/shell/.my-credentials, stowed) ------------------
@@ -359,8 +370,11 @@ async function tuiEdit(m: Manifest): Promise<EditResult> {
                 { preselect: stows.packages },
             );
             if (sel === null) continue;
-            writeStows({ comments: stows.comments, packages: names.filter((p) => sel.includes(p)) });
-            console.log("configure: stow.depends rewritten to the checked set");
+            // the operator's ORDER is kept; additions follow in catalog order
+            const keep = stows.packages.filter((p) => sel.includes(p));
+            const add = names.filter((p) => sel.includes(p) && !stows.packages.includes(p));
+            const wrote = writeStows({ comments: stows.comments, packages: [...keep, ...add] });
+            console.log(wrote ? "configure: stow.depends rewritten to the checked set" : "configure: stow.depends unchanged");
             continue;
         }
         if (a === "subs") {
@@ -384,8 +398,10 @@ async function tuiEdit(m: Manifest): Promise<EditResult> {
                 }
                 kept.push({ pkg: fields[0], paths: fields.slice(1) });
             }
-            writeSubs({ comments: subs.comments, entries: kept });
-            console.log(`configure: system.depends rewritten (${kept.length} package line(s))`);
+            const wrote = writeSubs({ comments: subs.comments, entries: kept });
+            console.log(wrote
+                ? `configure: system.depends rewritten (${kept.length} package line(s))`
+                : "configure: system.depends unchanged");
             continue;
         }
         if (a === "target") {
@@ -556,6 +572,10 @@ export default defineCommand({
                 process.exit(2);
             }
             writeSession(flags.session);
+            // the manifest write below re-emits m.session: keep the two
+            // in step (the flag used to be written, then overwritten
+            // with the previous model)
+            m.session = flags.session;
         }
         if (flags.dpi) {
             const err = validDpi(flags.dpi.trim());

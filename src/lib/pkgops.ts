@@ -268,3 +268,18 @@ export function packagesWithMakefiles(): string[] {
     }
     return out.sort();
 }
+
+/** packages recorded as stowed that stow.depends no longer lists.
+ * Dropping a package from the manifest leaves its links deployed —
+ * the record below is what makes that visible. Opt-in packages
+ * (podman, bat) live here on purpose: a notice, never a failure. */
+export function stowedNotInManifest(): string[] {
+    if (!existsSync(STOW_STATE)) return [];
+    try {
+        const stowed = readFileSync(STOW_STATE, "utf8").split("\n").filter(Boolean);
+        const listed = new Set(readWmPackages());
+        return stowed.filter((p) => !listed.has(p));
+    } catch {
+        return [];
+    }
+}

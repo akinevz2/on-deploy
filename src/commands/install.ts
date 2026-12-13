@@ -11,6 +11,7 @@ import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
 import { checkDotsEnv, readRequires, missing } from "../lib/dots";
 import { resolvePackage, installed, scriptPath } from "../lib/deployScript";
+import { stowedNotInManifest } from "../lib/pkgops";
 import { say } from "../lib/lines";
 import { bind, flush, map, pure, tell, type Out } from "../lib/out";
 import { sudoPreauth } from "../lib/provisioners";
@@ -24,6 +25,15 @@ export async function walk(yes: boolean, dryRun: boolean, only?: string[]): Prom
     // [FLUSH-CLASS: prompt] the sudo preauth below asks on the tty —
     // the banner must be on the terminal before anything waits on input
     flush(tell(`target: ${target} (wm.depends)`));
+    // a package dropped from stow.depends keeps its links until it is
+    // unstowed by name — say so, every install, until it is retired
+    const orphaned = stowedNotInManifest();
+    if (orphaned.length > 0) {
+        flush(tell(
+            `stowed but no longer in stow.depends (still deployed): ${orphaned.join(" ")}\n`
+            + `         retire each with: ${orphaned.map((p) => `make unstow-${p}`).join(", ")}`,
+        ));
+    }
     // fail fast instead of hanging: a non-interactive run without --yes
     // can never answer the per-binary confirmations
     if (!dryRun && !yes && !isInteractive() && missing(requires.binaries).length > 0) {
@@ -81,14 +91,16 @@ export async function walk(yes: boolean, dryRun: boolean, only?: string[]): Prom
     let out: Out<number> = pure(flush(report));
 
     // PHASE 2 — the BATCH command. The deploy script owns the command
-    // SHAPE (`install <binary>` prints it); resolve it once for the
-    // first planned binary and swap the trailing package token for the
-    // whole deduped batch. Consent is ONE gate (skipped under --yes);
+    // SHAPE; `install-pkg <package>` prints it for an already-resolved
+    // PACKAGE name (a system.depends override may name a package the
+    // script's binary → package search could never find). Resolve it
+    // once and swap the trailing package token for the whole deduped
+    // batch. Consent is ONE gate (skipped under --yes);
     // once consent is given the package manager runs
     // non-interactively (-y / --noconfirm) so it never re-asks.
     const pkgs = [...new Set(plans.map((p) => p.pkg))];
     const tmplProc = Bun.spawn(
-        [scriptPath(target), "install", plans[0].binary],
+        [scriptPath(target), "install-pkg", plans[0].pkg],
         { stdout: "pipe", stderr: "ignore" },
     );
     const tmplCode = await tmplProc.exited;

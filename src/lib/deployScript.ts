@@ -4,8 +4,10 @@
 // (stdout, trimmed; the CALLER executes the command).
 
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { INSTALL_BIN_DIR } from "./dots";
+import { INSTALL_BIN_DIR, manifestPath } from "./dots";
+import { readOverrides, type Overrides } from "./manifests";
 
 export function scriptPath(target: string): string {
     return join(INSTALL_BIN_DIR, `${target}.deploy`);
@@ -22,8 +24,32 @@ export interface Resolve {
     problem?: string;
 }
 
-/** `<target>.deploy <binary>` -> the providing package name. */
+/** the binary → package overrides system.depends carries as comments
+ * (#<binary>[@<target>] @<package>) — see lib/manifests.ts */
+function overridesFor(target: string): Overrides {
+    try {
+        return readOverrides(readFileSync(manifestPath("system"), "utf8"), target);
+    } catch {
+        return { map: new Map(), malformed: [] };
+    }
+}
+
+/**
+ * `<target>.deploy <binary>` -> the providing package name. A
+ * system.depends override answers first; the deploy script's own name
+ * search runs only when no override names the binary.
+ */
 export async function resolvePackage(target: string, binary: string): Promise<Resolve> {
+    const ov = overridesFor(target);
+    if (ov.malformed.length > 0) {
+        return {
+            ok: false,
+            problem: "system.depends: malformed override line(s) — expected '#<binary>[@<target>] @<package>': "
+                + ov.malformed.join(" | "),
+        };
+    }
+    const overridden = ov.map.get(binary);
+    if (overridden) return { ok: true, pkg: overridden };
     const p = scriptPath(target);
     const proc = Bun.spawn([p, binary], { stdout: "pipe", stderr: "pipe" });
     const code = await proc.exited;
