@@ -1,6 +1,6 @@
 {
   "name": "on-deploy",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "description": "kine's dotfiles manager: handles and implements the doftiles Makefile deployment.",
   "type": "module",
   "bin": {

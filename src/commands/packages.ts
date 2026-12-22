@@ -15,34 +15,23 @@
 // special steps live in the Makefiles' bash).
 
 import { defineCommand } from "@bunli/core";
-import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 import {
-    checkDotsEnv, DOTS_DIR, readWmPackages,
+    checkDotsEnv, readWmPackages,
 } from "../lib/dots";
 import { say } from "../lib/lines";
 import { dotsMakeVars } from "../lib/adapters";
-import { pkgMakefile, runMakeSpun, type PkgResult } from "../lib/pkgops";
+import { packagesWithMakefiles, pkgMakefile, runMakeSpun, type PkgResult } from "../lib/pkgops";
 import { releaseTui, tuiChecklist, tuiSelect } from "../lib/tui";
 import { bind, flush, map, pure, tell, type Out } from "../lib/out";
 
 
+/** the per-package Makefile walk + result helpers live in lib/pkgops
+ * (packagesWithMakefiles, pkgMakefile, runMakeSpun); this verb is the
+ * rule dispatch over them */
+
 export const STANDARD_RULES = [
     "install", "start", "stop", "uninstall", "status", "disable", "enable",
 ] as const;
-
-/** every package that ships a dependency Makefile (the depends scheme
- * dots/<pkg>/.local/share/depends/<pkg>/Makefile) */
-export function packagesWithMakefiles(dots: string): string[] {
-    const out: string[] = [];
-    for (const name of readdirSync(dots, { withFileTypes: true })) {
-        if (!name.isDirectory() || name.name.startsWith(".") || name.name === "defaults") continue;
-        if (existsSync(join(dots, name.name, ".local", "share", "depends", name.name, "Makefile"))) {
-            out.push(name.name);
-        }
-    }
-    return out.sort();
-}
 
 /** the collected per-package results as buffered Out lines — the
  * printResults rendering, riding the walk instead of printing
@@ -60,7 +49,7 @@ function resultsOut(results: PkgResult[]): Out<number> {
 }
 
 async function walk(rule: string | undefined, rest: string[]): Promise<Out<number>> {
-    const available = packagesWithMakefiles(DOTS_DIR);
+    const available = packagesWithMakefiles();
 
     // TUI mode: bare + interactive -> rule menu + package checklist;
     // the Makefiles' output is CAPTURED per package and printed

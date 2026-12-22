@@ -4,7 +4,7 @@
 // (stdout, trimmed; the CALLER executes the command).
 
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { INSTALL_BIN_DIR, manifestPath } from "./dots";
 import { readOverrides, type Overrides } from "./manifests";
@@ -13,9 +13,10 @@ export function scriptPath(target: string): string {
     return join(INSTALL_BIN_DIR, `${target}.deploy`);
 }
 
+/** existence by stat: Bun.file().size is 0 for a missing file, so a
+ * size test cannot tell absent from empty */
 export function scriptExists(target: string): boolean {
-    const p = scriptPath(target);
-    return Bun.file(p).size >= 0; // existence via stat
+    return existsSync(scriptPath(target));
 }
 
 export interface Resolve {

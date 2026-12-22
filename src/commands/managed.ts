@@ -329,7 +329,7 @@ export default defineCommand({
                 say(`managed: ${desc.pkg}: no build_output declared — the adapter owns its link`);
                 process.exit(2);
             }
-            const src = join(process.env.HOME!, "dots", desc.subDir!, desc.buildOutput);
+            const src = join(dotsRoot(), desc.subDir!, desc.buildOutput);
             const dest = join(dotsRoot(), desc.artifact);
             if (dryGuard(args.dry, `ln ${src} -> ${dest}`)) return;
             if (!existsSync(src)) {

@@ -7,7 +7,7 @@
 
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { dotsMakeVars, dotsRoot } from "./adapters";
+import { dotsMakeVars, dotsRoot, hasMakefile } from "./adapters";
 import { manifestPath, readWmPackages } from "./dots";
 import { readServiceOrder, retireUnits, unitify } from "./services";
 
@@ -59,9 +59,10 @@ export function pkgMakefile(pkg: string): { dir: string; file: string } | null {
     return existsSync(file) ? { dir, file: join(".local", "share", "depends", pkg, "Makefile") } : null;
 }
 
-export function hasMakefile(pkg: string): boolean {
-    return pkgMakefile(pkg) !== null;
-}
+/** the adapter-existence probe is adapters.ts's (pkgops already imports
+ * adapters; the reverse would be a cycle) — re-exported here for the
+ * callers that read it as a package-ops concern */
+export { hasMakefile };
 
 /** the depends-scheme Makefile of a package (the per-submodule
  *  sync/build/link/install recipes on-deploy `depends` drives) —
@@ -277,7 +278,7 @@ export async function runMakeSpun(
 export function packagesWithMakefiles(): string[] {
     const out: string[] = [];
     for (const e of readdirSync(DOTS, { withFileTypes: true })) {
-        if (!e.isDirectory() || e.name.startsWith(".")) continue;
+        if (!e.isDirectory() || e.name.startsWith(".") || e.name === "defaults") continue;
         if (hasMakefile(e.name)) out.push(e.name);
     }
     return out.sort();
